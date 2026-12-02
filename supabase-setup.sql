@@ -599,7 +599,7 @@ alter table public.projects
     check (price_cents = 0 or price_cents between 100 and 100000),
   add constraint paid_projects_are_uploads check (price_cents = 0 or source = 'html');
 
--- Each creator's Stripe account, where their share of sales is paid.
+-- Each creator's Stripe account, made the first time they withdraw.
 create table public.payout_accounts (
   user_id uuid primary key references auth.users(id) on delete cascade,
   stripe_account text not null unique,
@@ -620,7 +620,6 @@ create table public.purchases (
   seller_cents int not null,
   stripe_session text not null unique,
   stripe_charge text,
-  stripe_transfer text,
   status text not null default 'paid' check (status in ('paid', 'refunded')),
   created_at timestamptz not null default now(),
   unique (project_id, buyer)
@@ -649,21 +648,77 @@ create policy "read files of visible projects" on public.project_files for selec
   using (exists (select 1 from public.projects p where p.id = project_id
                  and (p.price_cents = 0 or p.owner = auth.uid() or public.is_admin() or public.owns(p.id))));
 
--- Creators need a finished Stripe payout setup before they can charge.
-create function public.guard_price() returns trigger
-language plpgsql security definer set search_path = public as $$
-begin
-  if public.mod_system() then return new; end if;
-  if new.price_cents > 0 and (tg_op = 'INSERT' or new.price_cents is distinct from old.price_cents)
-     and not exists (select 1 from public.payout_accounts where user_id = new.owner and ready) then
-    raise exception 'Set up payouts on your shelf before charging for a game.';
-  end if;
-  return new;
-end $$;
-create trigger guard_price before insert or update of price_cents on public.projects
-for each row execute function public.guard_price();
+-- Creators sell without any setup. Each sale adds to their balance on Playshelf. Sales are held
+-- for 7 days in case of refunds, then can be withdrawn. Withdrawing is the only time a creator
+-- connects Stripe. Money moves only through the payouts Edge Function.
 
-alter publication supabase_realtime add table public.purchases;
+create table public.payouts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  amount_cents int not null check (amount_cents > 0),
+  currency text not null,
+  stripe_transfer text,
+  status text not null default 'pending' check (status in ('pending', 'sent', 'failed')),
+  created_at timestamptz not null default now()
+);
+alter table public.payouts enable row level security;
+create policy "see own payouts" on public.payouts for select to authenticated
+  using (user_id = auth.uid() or public.is_admin());
+grant select on public.payouts to authenticated;
+
+-- What a creator has earned: still on hold, ready to withdraw, and already paid out.
+-- A refund after a payout lowers "ready", and later sales make up the difference.
+create function public.seller_balance(uid uuid)
+returns table (held_cents bigint, ready_cents bigint, paid_cents bigint)
+language sql stable security definer set search_path = public as $$
+  with s as (
+    select coalesce(sum(seller_cents) filter (where created_at <= now() - interval '7 days'), 0) as settled,
+           coalesce(sum(seller_cents) filter (where created_at >  now() - interval '7 days'), 0) as held
+    from public.purchases where seller = uid and status = 'paid'),
+  p as (select coalesce(sum(amount_cents), 0) as paid from public.payouts
+        where user_id = uid and status in ('pending', 'sent'))
+  select s.held, s.settled - p.paid, p.paid from s, p;
+$$;
+revoke execute on function public.seller_balance(uuid) from public, anon, authenticated;
+
+create function public.my_balance()
+returns table (held_cents bigint, ready_cents bigint, paid_cents bigint)
+language sql stable security definer set search_path = public as $$
+  select * from public.seller_balance(auth.uid());
+$$;
+grant execute on function public.my_balance() to authenticated;
+
+-- Everyone the site owes money to, for the Sales tab.
+create function public.creator_balances()
+returns table (user_id uuid, held_cents bigint, ready_cents bigint, paid_cents bigint)
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'Only moderators can see this.'; end if;
+  return query select u.seller, b.* from (select distinct seller from public.purchases where seller is not null) u,
+    lateral public.seller_balance(u.seller) b;
+end $$;
+grant execute on function public.creator_balances() to authenticated;
+
+-- Reserves a creator's whole ready balance for one withdrawal. The lock stops two withdrawals
+-- from claiming the same money. Only the payouts Edge Function (service role) can call it.
+create function public.start_payout(uid uuid, cur text)
+returns table (payout_id uuid, amount int)
+language plpgsql security definer set search_path = public as $$
+declare a bigint; pid uuid;
+begin
+  perform pg_advisory_xact_lock(hashtext('playshelf-payout:' || uid));
+  if exists (select 1 from public.bans where user_id = uid) then
+    raise exception 'Your account has been banned, so withdrawals are paused. Contact the site owner.';
+  end if;
+  select b.ready_cents into a from public.seller_balance(uid) b;
+  if a < 100 then raise exception 'You need at least $1.00 ready to withdraw.'; end if;
+  insert into public.payouts (user_id, amount_cents, currency) values (uid, a, cur) returning id into pid;
+  return query select pid, a::int;
+end $$;
+revoke execute on function public.start_payout(uuid, text) from public, anon, authenticated;
+grant execute on function public.start_payout(uuid, text) to service_role;
+
+alter publication supabase_realtime add table public.purchases, public.payouts;
 
 -- After signing in to your site once, find your user id under Authentication > Users, then run:
 -- insert into public.admins (user_id) values ('PASTE-YOUR-USER-ID-HERE');

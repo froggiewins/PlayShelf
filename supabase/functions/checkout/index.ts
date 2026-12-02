@@ -68,9 +68,6 @@ Deno.serve(async (req) => {
   const { data: had } = await admin.from("purchases").select("id").eq("project_id", p.id).eq("buyer", uid).eq("status", "paid").maybeSingle();
   if (had) return reply({ error: "You already own this game." }, 400);
 
-  const { data: acct } = await admin.from("payout_accounts").select("stripe_account,ready").eq("user_id", p.owner).maybeSingle();
-  if (!acct?.ready) return reply({ error: "This game's creator hasn't finished setting up payouts, so it can't be bought yet." }, 409);
-
   try {
     const session = await stripe.checkout.sessions.create({
       mode: "payment",

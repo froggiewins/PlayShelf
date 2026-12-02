@@ -25,12 +25,20 @@ Everything runs inside the database, so no AI service or API key is needed.
 
 ## Paid games
 
-Creators can charge for uploaded games. Payments go through Stripe. For each sale, the site owner gets 15% of the price, Stripe takes its processing fee out of the creator's share, and the creator gets the rest. Buyers must buy a paid game before its file can be loaded.
+Creators can charge for uploaded games without setting anything up, like on itch.io. Buyers pay through Stripe Checkout, and every sale lands in the site owner's Stripe account. For each sale:
+
+- the site owner keeps 15% of the price
+- Stripe's processing fee comes out of the creator's share
+- the rest goes onto the creator's balance on Playshelf
+
+New sales are held for 7 days in case of refunds. After that, creators can withdraw from **My shelf**. The first time they withdraw, they connect a bank account through Stripe. That's the only time a creator deals with Stripe. Buyers must buy a paid game before its file can be loaded.
+
+Creators' unwithdrawn shares stay in the site owner's Stripe balance, so the owner shouldn't withdraw everything from Stripe. The Sales tab on the Moderation page shows how much is owed to creators.
 
 ### Setting up payments
 
-1. **Database:** if your database was set up before December 2026, run `supabase-payments.sql` once in the SQL Editor. New setups already include it.
-2. **Stripe account:** create an account at stripe.com and finish its verification. Stripe requires the account holder to be 18 or over. Then open **Connect** in the Stripe dashboard and set up a platform that uses **Express** accounts.
+1. **Database:** if your database was set up before December 2026, run `supabase-payments.sql` once in the SQL Editor. New setups already include it. If you ran the first version of `supabase-payments.sql`, the one that made creators connect Stripe before selling, run `supabase-payments-update.sql` instead.
+2. **Stripe account:** create an account at stripe.com and finish its verification. Stripe requires the account holder to be 18 or over. Then open **Connect** in the Stripe dashboard and set up a platform that uses **Express** accounts. Creators only need this when they withdraw. Stripe can only pay creators whose bank is in the same region as your Stripe account, so a New Zealand account pays New Zealand creators.
 3. **Server functions:** in Supabase, open **Edge Functions** and create three functions, pasting in the matching file from `supabase/functions`:
    - `payouts`
    - `checkout`

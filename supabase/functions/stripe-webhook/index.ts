@@ -1,8 +1,9 @@
 // Stripe calls this after a payment, refund or account change. It is the only thing that can
-// record a purchase. It works out the split, then sends the creator their share:
+// record a purchase. It works out the split and adds the creator's share to their balance:
 //   your cut      = PLATFORM_PERCENT of the price
 //   Stripe's fee  = whatever Stripe charged for this payment
 //   creator's cut = price - your cut - Stripe's fee
+// The money stays in your Stripe account until the creator withdraws it (see the payouts function).
 // Turn OFF "Enforce JWT verification" for this function, because Stripe signs its own requests.
 // This file is self-contained so it can be pasted into the Supabase dashboard editor.
 
@@ -105,25 +106,10 @@ async function recordSale(s: Stripe.Checkout.Session) {
     stripe_session: s.id, stripe_charge: charge.id,
   }, { onConflict: "stripe_session", ignoreDuplicates: true });
   if (error) throw error;
-
-  const { data: row } = await admin.from("purchases").select("id,stripe_transfer").eq("stripe_session", s.id).single();
-  if (row?.stripe_transfer || share <= 0) return;
-  const { data: acct } = await admin.from("payout_accounts").select("stripe_account").eq("user_id", seller).maybeSingle();
-  if (!acct) throw new Error("Seller " + seller + " has no payout account");
-  const t = await stripe.transfers.create({
-    amount: share, currency: s.currency ?? "nzd", destination: acct.stripe_account,
-    source_transaction: charge.id, transfer_group: "playshelf-" + project_id,
-    metadata: { purchase: row!.id, project_id },
-  }, { idempotencyKey: "playshelf-transfer-" + s.id });
-  await admin.from("purchases").update({ stripe_transfer: t.id }).eq("id", row!.id);
 }
 
 async function recordRefund(c: Stripe.Charge) {
   if (!c.refunded) return; // Only a full refund takes the game back.
-  const { data: row } = await admin.from("purchases").select("id,status,stripe_transfer,seller_cents").eq("stripe_charge", c.id).maybeSingle();
-  if (!row || row.status === "refunded") return;
-  if (row.stripe_transfer && row.seller_cents > 0) {
-    await stripe.transfers.createReversal(row.stripe_transfer, { amount: row.seller_cents }, { idempotencyKey: "playshelf-reversal-" + c.id });
-  }
-  await admin.from("purchases").update({ status: "refunded" }).eq("id", row.id);
+  // The creator's share comes off their balance. If it was already withdrawn, later sales make it up.
+  await admin.from("purchases").update({ status: "refunded" }).eq("stripe_charge", c.id).eq("status", "paid");
 }

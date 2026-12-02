@@ -478,7 +478,7 @@ function coverSVG(palette,pattern,seed){
 }
 
 /* ── App state ── */
-const S={loading:true,offline:false,purchases:[],owned:new Set(),payout:null,payMissing:true,projects:[],likes:{},comments:[],plays:{},names:{},reports:[],myReports:new Set(),bans:[],log:[],modMissing:false,
+const S={loading:true,offline:false,purchases:[],owned:new Set(),payout:null,payMissing:true,balance:null,payoutsList:[],owed:[],projects:[],likes:{},comments:[],plays:{},names:{},reports:[],myReports:new Set(),bans:[],log:[],modMissing:false,
   rules:{words:DEFAULT_WORDS,domains:DEFAULT_DOMAINS,settings:{...DEFAULT_SETTINGS}}};
 let me={id:null,isAdmin:false,banned:null};
 let backend=null;
@@ -797,9 +797,8 @@ function priceChanged(){
   $("fPriceRow").hidden=!paid;
   const note=$("fPriceNote");note.replaceChildren();
   if(!paid){note.textContent="Anyone can play it.";return}
-  if(!S.payout?.ready){note.append("Before you can charge, set up payouts so you can be paid. ",h("a",{href:"#shelf"},"Set up payouts on your shelf"),".");return}
   const c=parsePrice($("fPrice").value);
-  note.textContent=c?`Buyers pay ${money(c)}. You get ${money(Math.round(c*(100-PLATFORM_PERCENT)/100))} minus Stripe's processing fee; Playshelf keeps ${PLATFORM_PERCENT}%. People must buy it before they can play.`:"Enter a price from $1.00 to $1,000.00.";
+  note.textContent=c?`Buyers pay ${money(c)}. You get ${money(Math.round(c*(100-PLATFORM_PERCENT)/100))} minus Stripe's processing fee; Playshelf keeps ${PLATFORM_PERCENT}%. People must buy it before they can play. Your earnings collect on your shelf, and you connect a bank account only when you withdraw.`:"Enter a price from $1.00 to $1,000.00.";
 }
 function parsePrice(v){const m=String(v).trim().replace(/^\$/,"").match(/^(\d{1,4})(?:\.(\d{1,2}))?$/);if(!m)return 0;const c=+m[1]*100+ +(m[2]||"0").padEnd(2,"0");return c>=100&&c<=100000?c:0}
 function updateStatus(){
@@ -870,7 +869,6 @@ async function submitPost(e){
     if(sc?.level==="block") return err(sc.why);
   }
   if(d.paid&&!d.priceCents) return err("Enter a price from $1.00 to $1,000.00, like 4.99.");
-  if(d.paid&&!S.payout?.ready&&!(old&&old.priceCents===d.priceCents)) return err("Set up payouts on your shelf before charging for a game.");
   d.priceCents=d.paid?d.priceCents:0;delete d.paid;
   const file=code?{parts:chunks(code).length,htmlSize:code.length}:{};
   $("pSubmit").disabled=true;
@@ -906,25 +904,32 @@ function renderShelf(){
   $("sSellBox").hidden=!pay;$("sBoughtBox").hidden=!pay;
   if(!pay) return;
   $("sBought").replaceChildren(gridOf(S.projects.filter(p=>S.owned.has(p.id)),"Games you buy will show up here."));
-  const po=S.payout, sales=S.purchases.filter(x=>x.seller===me.id&&x.status==="paid");
+  const po=S.payout, bal=S.balance||{held:0,ready:0,paid:0}, sales=S.purchases.filter(x=>x.seller===me.id);
   const box=h("div",{class:"paybox"});
-  if(!po?.connected){
-    box.append(h("h3",{},"Get paid for your games"),
-      h("p",{class:"muted"},`Connect a Stripe account to sell games. When someone buys one, you get ${100-PLATFORM_PERCENT}% of the price minus Stripe's processing fee, paid out to your bank by Stripe. Playshelf keeps ${PLATFORM_PERCENT}%.`),
-      h("div",{class:"actions"},h("button",{class:"btn primary",type:"button",onclick(e){payoutAction("setup",e.currentTarget)}},"Set up payouts with Stripe")));
-  } else if(!po.ready){
-    box.append(h("h3",{},"Payout setup isn't finished"),
-      h("p",{class:"muted"},"Stripe still needs some details before you can sell. Finish the setup, then come back here."),
-      h("div",{class:"actions"},h("button",{class:"btn primary",type:"button",onclick(e){payoutAction("setup",e.currentTarget)}},"Finish setup on Stripe"),
-        h("button",{class:"btn flat",type:"button",onclick(e){payoutAction("status",e.currentTarget)}},"Check again")));
-  } else {
-    const earned=sales.reduce((a,x)=>a+x.sellerCents,0);
-    box.append(h("h3",{},"Payouts are set up"),
-      h("div",{class:"stats"},h("span",{class:"stat"},h("b",{},String(sales.length)),h("span",{class:"muted"},sales.length===1?"sale":"sales")),
-        h("span",{class:"stat"},h("b",{},money(earned)),h("span",{class:"muted"},"earned after fees"))),
-      h("div",{class:"actions"},h("a",{class:"btn",href:"#post"},"Add a paid game"),h("button",{class:"btn flat",type:"button",onclick(e){payoutAction("dashboard",e.currentTarget)}},"Open your Stripe dashboard")),
-      sales.length?h("div",{},sales.slice(0,20).map(x=>h("div",{class:"salerow"},h("span",{class:"muted mono"},ago(x.at)),h("span",{},x.title),h("span",{class:"num"},"+"+money(x.sellerCents))))):h("p",{class:"muted"},"Your sales will show up here."));
-  }
+  const withdraw=async btn=>{
+    if(!po?.connected||!po.ready){payoutAction("setup",btn);return}
+    btn.disabled=true;btn.textContent="Sending…";
+    const ok=await act(async()=>{const r=await backend.payouts("withdraw");say(`Sent ${money(r.sent)} to your Stripe account. Stripe pays it into your bank.`)});
+    btn.disabled=false;if(!ok)btn.textContent="Withdraw "+money(bal.ready);
+  };
+  box.append(...[h("h3",{},"Your earnings"),
+    h("div",{class:"stats"},
+      h("span",{class:"stat"},h("b",{},money(Math.max(0,bal.ready))),h("span",{class:"muted"},"ready to withdraw")),
+      h("span",{class:"stat"},h("b",{},money(bal.held)),h("span",{class:"muted"},"on hold for 7 days")),
+      h("span",{class:"stat"},h("b",{},money(bal.paid)),h("span",{class:"muted"},"withdrawn"))),
+    bal.ready<0?h("p",{class:"muted"},`A refund came after you withdrew, so ${money(-bal.ready)} comes out of your next sales.`):null,
+    h("p",{class:"muted"},`Anyone can sell games here without setting anything up. You get ${100-PLATFORM_PERCENT}% of each sale minus Stripe's processing fee. New sales are held for 7 days in case a buyer asks for a refund, then you can withdraw them.`),
+    h("div",{class:"actions"},
+      h("button",{class:"btn primary",type:"button",disabled:bal.ready<100,onclick(e){withdraw(e.currentTarget)}},
+        !po?.connected&&bal.ready>=100?"Connect your bank to withdraw":po?.connected&&!po.ready?"Finish connecting your bank":"Withdraw "+money(Math.max(0,bal.ready))),
+      h("a",{class:"btn",href:"#post"},"Add a paid game"),
+      po?.ready?h("button",{class:"btn flat",type:"button",onclick(e){payoutAction("dashboard",e.currentTarget)}},"Open your Stripe dashboard"):null),
+    !po?.connected?h("p",{class:"muted"},"The first time you withdraw, Stripe asks for your bank details and checks who you are. Playshelf never sees your bank details."):
+      !po.ready?h("p",{class:"muted"},"Stripe still needs some details before it can pay you. Finish connecting, then come back here."):null,
+    sales.length?h("div",{},h("strong",{},"Sales"),sales.slice(0,20).map(x=>h("div",{class:"salerow"},h("span",{class:"muted mono"},ago(x.at)),
+      h("span",{},x.title,x.status==="refunded"?h("span",{class:"badge",style:"margin-left:6px"},"REFUNDED"):null),h("span",{class:"num"},(x.status==="refunded"?"":"+")+money(x.sellerCents))))):h("p",{class:"muted"},"Your sales will show up here."),
+    S.payoutsList.length?h("div",{},h("strong",{},"Withdrawals"),S.payoutsList.slice(0,20).map(x=>h("div",{class:"salerow"},h("span",{class:"muted mono"},ago(x.at)),
+      h("span",{},x.status==="sent"?"Sent to Stripe":x.status==="failed"?"Didn't go through, so it's back in your balance":"Sending"),h("span",{class:"num"},money(x.amount))))):null].filter(Boolean));
   $("sSell").replaceChildren(box);
   if(po?.connected&&!po.ready&&!renderShelf.checked){renderShelf.checked=true;backend.payouts("status").then(()=>{}).catch(()=>{})}
 }
@@ -1026,8 +1031,10 @@ function renderMod(){
         h("span",{class:"stat"},h("b",{},money(sum("platformCents"))),h("span",{class:"muted"},`your ${PLATFORM_PERCENT}%`)),
         h("span",{class:"stat"},h("b",{},money(sum("amountCents"))),h("span",{class:"muted"},"total sales")),
         h("span",{class:"stat"},h("b",{},String(paid.length)),h("span",{class:"muted"},"games sold")),
-        h("span",{class:"stat"},h("b",{},String(refunded.length)),h("span",{class:"muted"},"refunded"))),
-      h("p",{class:"muted"},"Stripe holds your share in your Stripe account and pays it to your bank. Refunds are made from your Stripe dashboard; the buyer loses access automatically."),
+        h("span",{class:"stat"},h("b",{},String(refunded.length)),h("span",{class:"muted"},"refunded")),
+        h("span",{class:"stat"},h("b",{},money(S.owed.reduce((a,x)=>a+Math.max(0,x.ready)+x.held,0))),h("span",{class:"muted"},"owed to creators")),
+        h("span",{class:"stat"},h("b",{},money(S.owed.reduce((a,x)=>a+x.paid,0))),h("span",{class:"muted"},"paid to creators"))),
+      h("p",{class:"muted"},"All sales land in your Stripe account. Creators' shares stay there until they withdraw, so keep enough in your Stripe balance to cover what's owed. Refunds are made from your Stripe dashboard; the buyer loses access automatically and the creator's share comes off their balance."),
       S.purchases.length?h("div",{},S.purchases.slice(0,100).map(x=>h("div",{class:"salerow"},
         h("span",{class:"muted mono"},ago(x.at)),
         h("span",{},x.title," ",h("span",{class:"muted"},`· bought by ${nameOf(x.buyer)} from ${nameOf(x.seller)}`),x.status==="refunded"?h("span",{class:"badge",style:"margin-left:6px"},"REFUNDED"):null),
@@ -1250,9 +1257,15 @@ async function supabaseBackend(){
     S.bans=me.isAdmin?bans:[];
     S.log=(lg.data||[]).map(l=>({at:Date.parse(l.at),who:l.moderator,action:l.action,target:l.target,detail:l.detail}));
     // Paid games. Without the payments SQL the site simply has no paid games.
-    const [pu,po]=await Promise.all([me.id?sb.from("purchases").select("*").order("created_at",{ascending:false}).limit(2000):{data:[]},
-      me.id?sb.from("payout_accounts").select("ready").eq("user_id",me.id).limit(1):{data:[]}]);
-    S.payMissing=!!(pu.error||po.error||pr.data?.[0]&&!("price_cents" in pr.data[0]));
+    const [pu,po,bl,pa,ow]=await Promise.all([me.id?sb.from("purchases").select("*").order("created_at",{ascending:false}).limit(2000):{data:[]},
+      me.id?sb.from("payout_accounts").select("ready").eq("user_id",me.id).limit(1):{data:[]},
+      me.id?sb.rpc("my_balance"):{data:[]},
+      me.id?sb.from("payouts").select("*").eq("user_id",me.id).order("created_at",{ascending:false}).limit(50):{data:[]},
+      me.isAdmin?sb.rpc("creator_balances"):{data:[]}]);
+    const b0=bl.data?.[0];S.balance=b0?{held:+b0.held_cents,ready:+b0.ready_cents,paid:+b0.paid_cents}:null;
+    S.payoutsList=(pa.data||[]).map(x=>({amount:x.amount_cents,status:x.status,at:Date.parse(x.created_at)}));
+    S.owed=(ow.data||[]).map(x=>({uid:x.user_id,held:+x.held_cents,ready:+x.ready_cents,paid:+x.paid_cents}));
+    S.payMissing=!!(pu.error||po.error||bl.error||pr.data?.[0]&&!("price_cents" in pr.data[0]));
     S.purchases=(pu.data||[]).map(x=>({id:x.id,pid:x.project_id,title:x.project_title||"(removed game)",buyer:x.buyer,seller:x.seller,amountCents:x.amount_cents,
       platformCents:x.platform_cents,sellerCents:x.seller_cents,status:x.status,at:Date.parse(x.created_at)}));
     S.owned=new Set(S.purchases.filter(x=>x.buyer===me.id&&x.status==="paid"&&x.pid).map(x=>x.pid));
@@ -1276,7 +1289,7 @@ async function supabaseBackend(){
     canEmbed:true,anonPlays:true,
     get features(){return {payments:true}},
     async buy(pid){return fn("checkout",{projectId:pid})},
-    async payouts(action){const r=await fn("payouts",{action});if(action==="status")soon();return r},
+    async payouts(action){try{return await fn("payouts",{action})}finally{if(action!=="setup"&&action!=="dashboard")soon()}},
     saveHtml:(id,html)=>done(sb.from("project_files").upsert({project_id:id,html})),
     async loadHtml(p){const d=must(await sb.from("project_files").select("html").eq("project_id",p.id).maybeSingle());if(!d)throw {friendly:"This project's file is missing. Its creator may need to upload it again."};return d.html},
     deleteHtml:p=>done(sb.from("project_files").delete().eq("project_id",p.id)),

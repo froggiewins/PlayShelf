@@ -1,6 +1,7 @@
-// Lets a creator connect a Stripe account so they can be paid for their games.
+// Lets a creator withdraw their earnings. They connect a Stripe account the first time.
 // POST { action: "setup" }      -> { url } to Stripe's onboarding pages
 // POST { action: "status" }     -> { ready } after checking with Stripe
+// POST { action: "withdraw" }   -> { sent } after moving their whole ready balance to their Stripe account
 // POST { action: "dashboard" }  -> { url } to the creator's Stripe Express dashboard
 // This file is self-contained so it can be pasted into the Supabase dashboard editor.
 
@@ -92,6 +93,25 @@ Deno.serve(async (req) => {
       const ready = !!(a.charges_enabled || a.capabilities?.transfers === "active") && !!a.payouts_enabled;
       await admin.from("payout_accounts").update({ ready, updated_at: new Date().toISOString() }).eq("user_id", uid);
       return reply({ ready, connected: true });
+    }
+
+    if (action === "withdraw") {
+      if (!acct.ready) return reply({ error: "Finish connecting Stripe before withdrawing." }, 409);
+      const { data: rows, error } = await admin.rpc("start_payout", { uid, cur: CURRENCY });
+      if (error) return reply({ error: error.message }, 400);
+      const { payout_id, amount } = rows[0];
+      try {
+        const t = await stripe.transfers.create({
+          amount, currency: CURRENCY, destination: acct.stripe_account, metadata: { payout: payout_id, playshelf_user: uid },
+        }, { idempotencyKey: "playshelf-payout-" + payout_id });
+        await admin.from("payouts").update({ status: "sent", stripe_transfer: t.id }).eq("id", payout_id);
+        return reply({ sent: amount });
+      } catch (e) {
+        console.error(e);
+        await admin.from("payouts").update({ status: "failed" }).eq("id", payout_id);
+        const low = (e as { code?: string })?.code === "balance_insufficient";
+        return reply({ error: low ? "The site's Stripe balance can't cover this yet, usually because recent payments are still arriving. Try again in a few days." : "Stripe couldn't send the money. Nothing was taken from your balance. Try again later." }, 502);
+      }
     }
 
     if (action === "dashboard") {
