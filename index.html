@@ -1115,6 +1115,37 @@ async function runCheck(){
       return {ok:false,text:`Couldn't check (error ${r.status}). Fix the problems above first.`}}
     catch(e){return {ok:false,text:why(e)}}
   });
+  await step("Paid games in the database",async()=>{
+    try{const r=await timed(SUPABASE_URL+"/rest/v1/projects?select=price_cents&limit=1",{headers:hdr});
+      if(r.ok) return {ok:true,text:"Set up."};
+      const body=await r.text();
+      if(/price_cents|PGRST20|42703|does not exist/i.test(body)) return {ok:false,text:"Not set up yet.",fix:"Run supabase-payments.sql in Supabase's SQL Editor (after supabase-moderation.sql)."};
+      return {ok:false,text:`Couldn't check (error ${r.status}).`}}
+    catch(e){return {ok:false,text:why(e)}}
+  });
+  await step("Payment functions",async()=>{
+    // Asks the checkout function to start a purchase for a game that doesn't exist. A working setup refuses politely.
+    let token=null;
+    try{const k=Object.keys(localStorage).find(k=>/^sb-.*-auth-token$/.test(k));token=k&&JSON.parse(localStorage.getItem(k))?.access_token}catch{}
+    if(!token) return {ok:false,text:"Sign in on Playshelf, then run the check again to test the payment functions."};
+    try{const r=await timed(SUPABASE_URL+"/functions/v1/checkout",{method:"POST",headers:{...hdr,Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({projectId:"connection-check"})});
+      const t=(await r.text()).slice(0,200);
+      if((r.status===400||r.status===404)&&/Unknown game|isn't for sale/i.test(t)) return {ok:true,text:"The checkout function is running and has its Stripe key."};
+      if(r.status===503) return {ok:false,text:"The checkout function is running, but it has no Stripe key.",fix:"In Supabase, open Edge Functions, then Secrets, and add STRIPE_SECRET_KEY (your sk_test_ key) and SITE_URL."};
+      if(r.status===404) return {ok:false,text:"The checkout function doesn't exist yet.",fix:"In Supabase, open Edge Functions and create functions named payouts, checkout and stripe-webhook from the files in supabase/functions."};
+      if(r.status===401) return {ok:false,text:"Supabase refused your sign-in for this function.",fix:"Sign out and back in, then run the check again. If it still fails, open the checkout function in Supabase and turn off Enforce JWT verification; the function checks sign-ins itself."};
+      return {ok:false,text:`Unexpected answer (error ${r.status}${t?": "+t:""}).`}}
+    catch(e){return {ok:false,text:why(e)+" This can also mean the checkout function doesn't exist yet.",fix:"In Supabase, open Edge Functions and create the payouts, checkout and stripe-webhook functions."}}
+  });
+  await step("Stripe webhook",async()=>{
+    try{const r=await timed(SUPABASE_URL+"/functions/v1/stripe-webhook",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+      const t=(await r.text()).slice(0,200);
+      if(r.status===400&&/signature/i.test(t)) return {ok:true,text:"The webhook function is running and only accepts messages signed by Stripe. Whether Stripe sends them is set in Stripe's dashboard."};
+      if(r.status===401) return {ok:false,text:"Supabase is blocking Stripe's messages.",fix:"Open the stripe-webhook function in Supabase and turn off Enforce JWT verification."};
+      if(r.status===404) return {ok:false,text:"The stripe-webhook function doesn't exist yet.",fix:"Create it in Supabase's Edge Functions from supabase/functions/stripe-webhook/index.ts."};
+      return {ok:false,text:`Unexpected answer (error ${r.status}${t?": "+t:""}).`}}
+    catch(e){return {ok:false,text:why(e)}}
+  });
   checkResults=rows;
 }
 $("chkRun").addEventListener("click",runCheck);
