@@ -319,6 +319,9 @@ input[type=number]{width:100px;padding:8px 10px;background:var(--surface);border
   </div>
 
   <div id="vShelf" hidden>
+    <div class="shelfsec" id="sNameBox" hidden><h2>Your name</h2>
+      <form class="addrow" id="nameForm"><input type="text" id="nameInput" maxlength="30" aria-label="Your display name"><button class="btn small" type="submit">Save name</button><span class="err" id="nameErr" hidden></span></form>
+    </div>
     <div class="shelfsec"><h2>Posted by you</h2><div id="sMine"></div></div>
     <div class="shelfsec" id="sSellBox" hidden><h2>Selling games</h2><div id="sSell"></div></div>
     <div class="shelfsec" id="sBoughtBox" hidden><h2>Bought</h2><div id="sBought"></div></div>
@@ -444,6 +447,17 @@ function scanHtml(html){
   for(const [re,why] of review) if(re.test(t)) return {level:"review",why};
   return null;
 }
+const nameKey=n=>String(n).toLowerCase().replace(/\s+/g,"");
+function nameProblem(n,myId){
+  n=String(n).trim().replace(/\s+/g," ");
+  if(!n) return "Enter a name.";
+  if(n.length>30) return "Use 30 characters or fewer.";
+  const bw=blockedWord(n); if(bw) return wordError(bw);
+  if(/(^|[^a-z0-9_])(admin|admins|administrator|moderator|moderators|mod|mods|staff|official|support|system|owner)(?![a-z0-9_])/.test(norm(n))||/(playshelf|^admin|^moderator)/.test(norm(n).replace(/ /g,"")))
+    return "That name is reserved. Pick a different one.";
+  if(Object.entries(S.names).some(([id,x])=>id!==myId&&nameKey(x)===nameKey(n))) return "Someone already uses that name. Pick a different one.";
+  return null;
+}
 const wordError=w=>`That includes a word that isn't allowed here ("${w}"). Change it and try again.`;
 function clean(p,owner){
   if(!p||typeof p!=="object") return null;
@@ -563,15 +577,20 @@ const payments=()=>!!backend?.features?.payments&&!S.payMissing;
 const canPlay=p=>!(p.priceCents>0)||p.owner===me.id||me.isAdmin||S.owned.has(p.id);
 function buyingId(){try{return sessionStorage.getItem("lk.buying")}catch{return null}}
 function setBuying(id){try{id?sessionStorage.setItem("lk.buying",id):sessionStorage.removeItem("lk.buying")}catch{}}
+// Payment pages must be Stripe's own. Anything else is refused.
+function stripeUrl(u){
+  try{const x=new URL(u);if(x.protocol==="https:"&&(x.hostname==="stripe.com"||x.hostname.endsWith(".stripe.com")))return x.href}catch{}
+  const e=new Error("The payment page address didn't look right, so it wasn't opened.");e.plain=true;throw e;
+}
 async function buy(p,btn){
   if(!me.id&&backend?.signIn){$("signin").showModal();return}
   if(btn){btn.disabled=true;btn.textContent="Opening checkout…"}
-  const ok=await act(async()=>{const r=await backend.buy(p.id);setBuying(p.id);location.href=r.url});
+  const ok=await act(async()=>{const r=await backend.buy(p.id);const u=stripeUrl(r.url);setBuying(p.id);location.href=u});
   if(!ok&&btn){btn.disabled=false;btn.textContent="Buy for "+money(p.priceCents)}
 }
 async function payoutAction(action,btn){
   if(btn){btn.disabled=true}
-  const ok=await act(async()=>{const r=await backend.payouts(action);if(r.url)location.href=r.url});
+  const ok=await act(async()=>{const r=await backend.payouts(action);if(r.url)location.href=stripeUrl(r.url)});
   if(btn) btn.disabled=false;
   return ok;
 }
@@ -896,6 +915,8 @@ async function submitPost(e){
 
 /* ── Shelf ── */
 function renderShelf(){
+  $("sNameBox").hidden=!(me.id&&backend?.setName);
+  if(me.id&&backend?.setName&&document.activeElement!==$("nameInput")) $("nameInput").value=S.names[me.id]||"";
   const ps=S.projects;
   $("sMine").replaceChildren(gridOf(ps.filter(p=>p.owner&&p.owner===me.id).sort((a,b)=>b.createdAt-a.createdAt),"You haven't posted anything yet."));
   $("sLiked").replaceChildren(gridOf(visible().filter(p=>iLike(p.id)),"Projects you like will collect here."));
@@ -1224,7 +1245,8 @@ async function supabaseBackend(){
     me={id:se?.user?.id||null,isAdmin:false,banned:null};
     if(me.id){
       const pending=store.get("lk.pendingName",null);
-      if(pending){await sb.from("profiles").upsert({id:me.id,name:pending});store.set("lk.pendingName",null)}
+      if(pending){const {error}=await sb.from("profiles").upsert({id:me.id,name:pending});store.set("lk.pendingName",null)
+        if(error) say(`Your name "${pending}" couldn't be saved: ${error.message} Pick another on your shelf.`)}
       const {data}=await sb.from("admins").select("user_id").eq("user_id",me.id).maybeSingle();
       me.isAdmin=!!data;
     }
@@ -1286,7 +1308,8 @@ async function supabaseBackend(){
   const row=p=>({...(S.payMissing?{}:{price_cents:p.priceCents||0}),source:p.source,html_size:p.htmlSize||0,url:p.url,title:p.title,tagline:p.tagline,description:p.description,kind:p.kind,tags:p.tags,inputs:p.inputs,multiplayer:p.multiplayer,palette:p.palette,pattern:p.pattern});
   const done=async r=>{must(await r);soon()};
   return {
-    canEmbed:true,anonPlays:true,
+    canEmbed:true,
+    async setName(n){const {error}=await sb.from("profiles").upsert({id:me.id,name:n});if(error){const e=new Error(error.message);e.plain=true;throw e}soon()},
     get features(){return {payments:true}},
     async buy(pid){return fn("checkout",{projectId:pid})},
     async payouts(action){try{return await fn("payouts",{action})}finally{if(action!=="setup"&&action!=="dashboard")soon()}},
@@ -1414,10 +1437,15 @@ $("cvClose").addEventListener("click",()=>$("codeView").close());
 $("plFull").addEventListener("click",()=>{$("player").requestFullscreen?.().catch(()=>{})});
 $("authBtn").addEventListener("click",()=>{if(me.id)backend.signOut();else $("signin").showModal()});
 $("sClose").addEventListener("click",()=>$("signin").close());
+$("nameForm").addEventListener("submit",async e=>{
+  e.preventDefault();const n=$("nameInput").value.trim().replace(/\s+/g," "),er=$("nameErr");er.hidden=true;
+  const np=me.isAdmin?null:nameProblem(n,me.id);if(np){er.textContent=np;er.hidden=false;return}
+  if(await act(()=>backend.setName(n))){say("Name saved.");setTimeout(()=>say(""),3000)}
+});
 $("sForm").addEventListener("submit",async e=>{
   e.preventDefault();const em=$("sEmail").value.trim(),n=$("sName").value.trim(),er=$("sErr");
   if(!n||!/.+@.+\..+/.test(em)){er.textContent="Enter a display name and your email address.";er.hidden=false;return}
-  const bw=blockedWord(n);if(bw){er.textContent=wordError(bw);er.hidden=false;return}
+  const np=nameProblem(n,null);if(np){er.textContent=np;er.hidden=false;return}
   try{await backend.signIn(em,n.slice(0,30));$("signin").close();say(`Check ${em} for your sign-in link.`)}catch(x){er.textContent=x.message||"The link couldn't be sent. Try again.";er.hidden=false}
 });
 addEventListener("hashchange",route);
@@ -1431,6 +1459,13 @@ renderBrowse();route();
 (async function start(){
   try{
     if(SUPABASE_URL&&SUPABASE_ANON_KEY){
+      // Another site could load Playshelf invisibly and trick people into clicking Buy or Withdraw.
+      let framed=true;try{framed=window.top!==window.self}catch{}
+      if(framed){S.loading=false;
+        document.querySelector("main").replaceChildren(h("div",{class:"empty",style:"margin-top:32px"},h("h2",{},"Open Playshelf on its own"),
+          h("p",{class:"muted"},"For your safety, Playshelf doesn't run inside other websites."),
+          h("a",{class:"btn pop",href:location.href.split("#")[0],target:"_blank",rel:"noopener"},"Open Playshelf")));
+        document.querySelector("header .nav").hidden=true;$("search").hidden=true;return}
       // If the database takes too long, say so instead of showing "Loading" forever. A late answer still fills the shelf.
       const ready=supabaseBackend();
       ready.then(b=>{backend=b;if(S.offline){S.offline=false;say("")}refresh()},()=>{});

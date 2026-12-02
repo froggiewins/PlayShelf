@@ -13,7 +13,7 @@ Until the keys are filled in, the site runs in practice mode and posts stay in y
 
 ## Upgrading an existing database
 
-If you set up the database before moderation was added, run `supabase-moderation.sql` once in the SQL Editor. New setups don't need it, because `supabase-setup.sql` already includes it.
+If you set up the database before these features were added, run these once in the SQL Editor, in this order, skipping any you've already run: `supabase-moderation.sql`, `supabase-payments.sql`, then `supabase-security.sql`. New setups don't need them, because `supabase-setup.sql` already includes everything.
 
 ## Moderation
 
@@ -54,3 +54,23 @@ Creators' unwithdrawn shares stay in the site owner's Stripe balance, so the own
 6. **Test it:** while using test keys, buy a game with Stripe's test card `4242 4242 4242 4242`. When it works, swap in your live keys and live webhook secret.
 
 Never put the Stripe secret key or the Supabase service role key in `index.html`. They only belong in Supabase's Edge Function secrets.
+
+## Security
+
+No website is impossible to hack, but Playshelf is built so that the browser is never trusted. Every rule is enforced inside the database or the server functions, so changing the page's code doesn't let anyone get around it.
+
+What's protected:
+
+- **Accounts and posts:** people can only change their own posts, comments, likes and names. Dates, IDs, owners and moderation status can't be faked.
+- **Uploaded games:** they run in a locked-down frame with no access to the site, people's sign-ins or their data. Uploads that ask for passwords, mine crypto or link to IP loggers are refused, and risky ones wait for a moderator.
+- **Spam and flooding:** posting, commenting and reporting are rate-limited. Each person can store up to 25 MB of uploads, and uploads pause before the database fills up. Opens only count once per signed-in person per day.
+- **Impersonation:** names are unique, and names like "admin", "moderator" or "Playshelf" are reserved.
+- **Payments:** prices come from the database, never the browser. Only Stripe's signed messages can unlock a game. Paid files can only be read by buyers. Withdrawals are locked so the same money can't be paid out twice. A second payment for a game someone already owns is refunded automatically, and chargebacks take the game back.
+- **Fake pages:** the site refuses to run inside other websites, so it can't be used to trick clicks, and it only sends people to payment pages on stripe.com.
+
+What you should do too:
+
+1. **Turn on two-factor sign-in** for your GitHub, Supabase and Stripe accounts. A stolen password for one of those is the biggest real risk to the site.
+2. **Keep secret keys secret.** Only the publishable key goes in `index.html`. If a secret key (Stripe secret, webhook secret or Supabase service role) is ever pasted anywhere public, rotate it straight away in that service's dashboard.
+3. **Run the stuck-connection fix** from earlier if you haven't: `alter role authenticator set idle_in_transaction_session_timeout = '1min';`
+4. **Check reports and the Sales tab** regularly. Automatic checks catch a lot, but a person still needs to look at reported games.

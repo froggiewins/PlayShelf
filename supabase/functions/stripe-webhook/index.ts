@@ -74,6 +74,13 @@ Deno.serve(async (req) => {
       if (s.payment_status === "paid") await recordSale(s);
     } else if (event.type === "charge.refunded") {
       await recordRefund(event.data.object as Stripe.Charge);
+    } else if (event.type === "charge.dispute.created") {
+      // A chargeback: the buyer loses the game and the creator's share comes off their balance.
+      const d = event.data.object as Stripe.Dispute;
+      await admin.from("purchases").update({ status: "disputed" }).eq("stripe_charge", d.charge as string).eq("status", "paid");
+    } else if (event.type === "charge.dispute.closed") {
+      const d = event.data.object as Stripe.Dispute;
+      if (d.status === "won") await admin.from("purchases").update({ status: "paid" }).eq("stripe_charge", d.charge as string).eq("status", "disputed");
     } else if (event.type === "account.updated") {
       const a = event.data.object as Stripe.Account;
       const ready = !!(a.charges_enabled || a.capabilities?.transfers === "active") && !!a.payouts_enabled;
@@ -99,13 +106,23 @@ async function recordSale(s: Stripe.Checkout.Session) {
   const platform = Math.round(amount * PLATFORM_PERCENT / 100);
   const share = Math.max(0, amount - platform - fee);
 
+  // Already bought (for example from a second checkout tab)? Give this payment back instead.
+  const { data: owned } = await admin.from("purchases").select("stripe_session")
+    .eq("project_id", project_id).eq("buyer", buyer).eq("status", "paid").maybeSingle();
+  if (owned && owned.stripe_session !== s.id) return refundDuplicate(pi.id);
+
   const { data: p } = await admin.from("projects").select("title").eq("id", project_id).maybeSingle();
   const { error } = await admin.from("purchases").upsert({
     project_id, project_title: p?.title ?? "", buyer, seller, currency: s.currency ?? "nzd",
     amount_cents: amount, stripe_fee_cents: fee, platform_cents: platform, seller_cents: share,
     stripe_session: s.id, stripe_charge: charge.id,
   }, { onConflict: "stripe_session", ignoreDuplicates: true });
+  if (error?.code === "23505") return refundDuplicate(pi.id); // two payments landed at the same moment
   if (error) throw error;
+}
+
+async function refundDuplicate(paymentIntent: string) {
+  await stripe.refunds.create({ payment_intent: paymentIntent, reason: "duplicate" }, { idempotencyKey: "playshelf-dup-" + paymentIntent });
 }
 
 async function recordRefund(c: Stripe.Charge) {
