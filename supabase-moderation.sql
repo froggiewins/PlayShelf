@@ -3,6 +3,13 @@
 -- Supabase > SQL Editor and run it once. New setups get it as part of supabase-setup.sql.
 -- Everything here runs inside your database. No AI service or API key is needed.
 
+-- Stops with a clear message if an earlier update hasn't been run yet.
+do $$ begin
+  if to_regclass('public.projects') is null then
+    raise exception 'Run supabase-setup.sql first, then this file.';
+  end if;
+end $$;
+
 -- ───────────── Settings, word list, blocked links, bans, log ─────────────
 
 create table public.mod_settings (

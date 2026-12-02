@@ -1,6 +1,14 @@
 -- Only if you already ran the first version of supabase-payments.sql (before 3 December 2026 at 11am).
 -- It lets creators sell without connecting Stripe first. If you haven't run supabase-payments.sql yet,
 -- just run the new supabase-payments.sql instead and ignore this file.
+
+-- Stops with a clear message if an earlier update hasn't been run yet.
+do $$ begin
+  if to_regclass('public.purchases') is null then
+    raise exception 'You don''t need this file. Run supabase-payments.sql instead.';
+  end if;
+end $$;
+
 drop trigger guard_price on public.projects;
 drop function public.guard_price();
 alter table public.purchases drop column stripe_transfer;

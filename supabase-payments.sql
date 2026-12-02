@@ -5,6 +5,13 @@
 -- can create a purchase: only the stripe-webhook function can, after Stripe confirms payment.
 -- Creators don't need Stripe to sell. They connect it only when they withdraw their earnings.
 
+-- Stops with a clear message if an earlier update hasn't been run yet.
+do $$ begin
+  if to_regclass('public.projects') is null or to_regclass('public.mod_settings') is null then
+    raise exception 'Run supabase-moderation.sql first, then this file.';
+  end if;
+end $$;
+
 -- Price in cents. 0 means free. Paid projects must be uploads, so the file can be locked.
 alter table public.projects
   add column price_cents int not null default 0

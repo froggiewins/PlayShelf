@@ -2,6 +2,13 @@
 -- If your database was set up before this file existed, run it once in Supabase > SQL Editor,
 -- after supabase-moderation.sql and supabase-payments.sql. New setups get it in supabase-setup.sql.
 
+-- Stops with a clear message if an earlier update hasn't been run yet.
+do $$ begin
+  if to_regclass('public.mod_settings') is null or to_regclass('public.purchases') is null then
+    raise exception 'Run supabase-moderation.sql and supabase-payments.sql first (in that order), then this file.';
+  end if;
+end $$;
+
 -- ───────────── Timestamps and IDs can't be faked ─────────────
 -- Without this, someone could post comments or reports dated in the past to dodge the rate limits.
 
