@@ -180,6 +180,19 @@ input[type=number]{width:100px;padding:8px 10px;background:var(--surface);border
 #codeView{max-width:min(900px,calc(100vw - 32px));width:900px}
 #cvText{width:100%;min-height:50vh;margin-bottom:12px}
 @media (max-width:760px){.logrow{grid-template-columns:minmax(0,1fr)}}
+/* paid games */
+.price{position:absolute;right:8px;bottom:8px;background:var(--pop);color:var(--on-pop);font:700 .8rem var(--mono);padding:3px 8px;border:2px solid #14172b}
+.owned{position:absolute;right:8px;bottom:8px;background:#1f7a4d;color:#fff;font:700 .7rem var(--mono);padding:3px 8px;letter-spacing:.06em}
+.paybox{border:2px solid var(--ink);background:var(--surface);padding:16px;display:flex;flex-direction:column;gap:10px;max-width:720px}
+.paybox h3{font-size:1.05rem}
+.stats{display:flex;gap:28px;flex-wrap:wrap}
+.stat{display:flex;flex-direction:column;gap:2px}
+.stat b{font:400 1.7rem var(--display);font-variant-numeric:tabular-nums}
+.salerow{display:grid;grid-template-columns:6em minmax(0,1fr) auto;gap:4px 14px;padding:8px 0;border-bottom:1px solid var(--line);font-size:.9rem;align-items:baseline}
+.salerow>*{min-width:0;overflow-wrap:anywhere}
+.salerow .num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--mono)}
+#fPriceRow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#fPrice{width:110px;padding:8px 10px;background:var(--surface);border:2px solid var(--line)}
 /* player */
 #player{position:fixed;inset:0;z-index:30;background:#0a0b16;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px)}
 #player .pbar{display:flex;align-items:center;gap:10px;padding:8px max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px));color:#fff;flex-wrap:wrap}
@@ -234,6 +247,7 @@ input[type=number]{width:100px;padding:8px 10px;background:var(--surface);border
       <button class="chip" id="phoneOnly" type="button" aria-pressed="false">Works on phones</button>
       <button class="chip" id="multiOnly" type="button" aria-pressed="false">Multiplayer</button>
       <button class="chip" id="hereOnly" type="button" aria-pressed="false">Runs here</button>
+      <button class="chip" id="freeOnly" type="button" aria-pressed="false">Free</button>
       <span class="spacer"></span>
       <label class="muted" for="sort">Sort</label>
       <select id="sort"><option value="trending">Trending</option><option value="new">Newest</option><option value="likes">Most liked</option><option value="plays">Most opened</option></select>
@@ -290,6 +304,11 @@ input[type=number]{width:100px;padding:8px 10px;background:var(--surface);border
           <label><input type="checkbox" value="gamepad"> Gamepad</label>
           <label><input type="checkbox" id="fMulti"> Multiplayer</label>
         </div></fieldset>
+        <fieldset class="field" id="fPriceField" hidden><legend>Price</legend>
+          <div class="opts"><label><input type="radio" name="fPaid" value="free" checked> Free</label><label><input type="radio" name="fPaid" value="paid"> Paid</label></div>
+          <div id="fPriceRow" hidden><label for="fPrice">Price in NZ$</label><input id="fPrice" type="text" inputmode="decimal" placeholder="4.99" maxlength="8"></div>
+          <small id="fPriceNote"></small>
+        </fieldset>
         <div class="field"><span style="font-weight:600">Cartridge colour</span><div class="swatches" id="fPal"></div></div>
         <div class="field"><span style="font-weight:600">Cartridge pattern</span><div class="swatches" id="fPat"></div></div>
         <p class="err" id="pErr" hidden></p>
@@ -301,6 +320,8 @@ input[type=number]{width:100px;padding:8px 10px;background:var(--surface);border
 
   <div id="vShelf" hidden>
     <div class="shelfsec"><h2>Posted by you</h2><div id="sMine"></div></div>
+    <div class="shelfsec" id="sSellBox" hidden><h2>Selling games</h2><div id="sSell"></div></div>
+    <div class="shelfsec" id="sBoughtBox" hidden><h2>Bought</h2><div id="sBought"></div></div>
     <div class="shelfsec"><h2>Liked</h2><div id="sLiked"></div></div>
     <div class="shelfsec"><h2>Recently opened</h2><div id="sRecent"></div></div>
   </div>
@@ -387,6 +408,8 @@ const MAX_HTML=2000000, CHUNK=80000, MAX_PARTS=25;
 function chunks(t){const o=[];let i=0;while(i<t.length){let e=Math.min(i+CHUNK,t.length);const c=t.charCodeAt(e-1);if(e<t.length&&c>=0xD800&&c<0xDC00)e--;o.push(t.slice(i,e));i=e}return o.length?o:[""]}
 const sizeText=n=>n>=1e6?(n/1e6).toFixed(1)+" MB":Math.max(1,Math.round(n/1e3))+" KB";
 const INPUTS=["keyboard","mouse","touch","gamepad"];
+const CURRENCY="NZD", PLATFORM_PERCENT=15;
+const money=c=>new Intl.NumberFormat("en-NZ",{style:"currency",currency:CURRENCY}).format((c||0)/100);
 
 /* ── Automatic moderation. The same checks run again inside the database, so they can't be skipped. ── */
 const DEFAULT_WORDS=["fuck*","fck*","shit*","cunt*","bitch*","bastard*","asshole*","dickhead*","wanker*","slut*","whore*","porn*","nudes","hentai","xxx","retard*","kys","kill yourself","kill urself","go die"];
@@ -434,6 +457,7 @@ function clean(p,owner){
     tags:(Array.isArray(p.tags)?p.tags:[]).filter(t=>typeof t==="string").map(t=>t.slice(0,24)).slice(0,5),
     inputs:(Array.isArray(p.inputs)?p.inputs:[]).filter(i=>INPUTS.includes(i)),
     multiplayer:!!p.multiplayer,palette:num(p.palette,PALS.length),pattern:num(p.pattern,PATS),
+    priceCents:source==="html"&&Number.isInteger(p.priceCents)&&p.priceCents>=100&&p.priceCents<=100000?p.priceCents:0,
     createdAt:time(p.createdAt),updatedAt:time(p.updatedAt),hidden:!!p.hidden,held:!!p.held,heldReason:s(p.heldReason,200)};
 }
 
@@ -454,11 +478,11 @@ function coverSVG(palette,pattern,seed){
 }
 
 /* ── App state ── */
-const S={loading:true,offline:false,projects:[],likes:{},comments:[],plays:{},names:{},reports:[],myReports:new Set(),bans:[],log:[],modMissing:false,
+const S={loading:true,offline:false,purchases:[],owned:new Set(),payout:null,payMissing:true,projects:[],likes:{},comments:[],plays:{},names:{},reports:[],myReports:new Set(),bans:[],log:[],modMissing:false,
   rules:{words:DEFAULT_WORDS,domains:DEFAULT_DOMAINS,settings:{...DEFAULT_SETTINGS}}};
 let me={id:null,isAdmin:false,banned:null};
 let backend=null;
-const ui={q:"",kind:"all",tag:null,sort:store.get("lk.sort","trending"),phone:false,multi:false,here:false,editing:null,creator:null};
+const ui={q:"",kind:"all",tag:null,sort:store.get("lk.sort","trending"),phone:false,multi:false,here:false,free:false,editing:null,creator:null};
 const recent=()=>store.get("lk.recent",[]);
 const likeCount=id=>(S.likes[id]||[]).length;
 const iLike=id=>!!me.id&&(S.likes[id]||[]).includes(me.id);
@@ -475,6 +499,7 @@ function cart(p){
   const lab=h("div",{class:"label"});
   lab.innerHTML=coverSVG(p.palette,p.pattern,p.id);   // built only from numbers and the fixed palette
   lab.append(h("b",{},(p.title.trim()[0]||"?").toUpperCase()),h("span",{class:"kind"},p.kind==="app"?"WEB APP":"GAME"));
+  if(p.priceCents>0) lab.append(S.owned.has(p.id)?h("span",{class:"owned"},"OWNED"):h("span",{class:"price"},money(p.priceCents)));
   return h("a",{class:"cart",href:"#p-"+p.id},lab,(p.hidden||p.held)&&h("span",{class:"hid"+(p.hidden?"":" review")},p.hidden?"HIDDEN":"IN REVIEW"),
     h("div",{class:"txt"},h("h3",{},p.title),p.tagline&&h("p",{},p.tagline),
       h("div",{class:"foot mono"},h("span",{class:"host"},p.source==="html"?"Runs here":hostOf(p.url)),h("span",{},`${likeCount(p.id)} ♥ · ${playCount(p.id)} ▶`))));
@@ -493,6 +518,7 @@ function filtered(){
     if(ui.phone&&!p.inputs.includes("touch")) return false;
     if(ui.multi&&!p.multiplayer) return false;
     if(ui.here&&p.source!=="html") return false;
+    if(ui.free&&p.priceCents>0) return false;
     if(q&&![p.title,p.tagline,p.description,p.tags.join(" "),p.source==="link"?hostOf(p.url):"",nameOf(p.owner)].join(" ").toLowerCase().includes(q)) return false;
     return true;
   });
@@ -511,6 +537,7 @@ function renderFilters(){
     h("button",{class:"chip"+(ui.kind===v?" on":""),type:"button",onclick(){ui.kind=v;renderBrowse()}},t)));
   $("phoneOnly").classList.toggle("on",ui.phone);$("phoneOnly").setAttribute("aria-pressed",ui.phone);
   $("multiOnly").classList.toggle("on",ui.multi);$("multiOnly").setAttribute("aria-pressed",ui.multi);
+  $("freeOnly").hidden=!payments();$("freeOnly").classList.toggle("on",ui.free);$("freeOnly").setAttribute("aria-pressed",ui.free);
   $("hereOnly").classList.toggle("on",ui.here);$("hereOnly").setAttribute("aria-pressed",ui.here);
   const counts={};visible().forEach(p=>p.tags.forEach(t=>counts[t]=(counts[t]||0)+1));
   const tags=Object.keys(counts).sort((a,b)=>counts[b]-counts[a]).slice(0,14);
@@ -527,8 +554,26 @@ function renderBrowse(){
     h("p",{class:"muted"},"Playshelf can't reach its database. This usually sorts itself out, so try again in a minute."),
     h("div",{class:"actions",style:"justify-content:center"},h("button",{class:"btn pop",type:"button",onclick(){location.reload()}},"Try again"),h("a",{class:"btn flat",href:"#check"},"Check the connection"))));return}
   if(!total){list.replaceChildren(h("div",{class:"empty"},h("h2",{},"The shelf is empty"),h("p",{class:"muted"},"Add the first game or web app, and it shows up here for everyone."),h("a",{class:"btn pop",href:"#post"},"Add the first project")));return}
-  if(!items.length){list.replaceChildren(h("div",{class:"empty"},h("h2",{},"Nothing matches"),h("p",{class:"muted"},"Try a different search or clear your filters."),h("button",{class:"btn",type:"button",onclick(){Object.assign(ui,{q:"",kind:"all",tag:null,phone:false,multi:false,here:false});$("search").value="";renderBrowse()}},"Clear filters")));return}
+  if(!items.length){list.replaceChildren(h("div",{class:"empty"},h("h2",{},"Nothing matches"),h("p",{class:"muted"},"Try a different search or clear your filters."),h("button",{class:"btn",type:"button",onclick(){Object.assign(ui,{q:"",kind:"all",tag:null,phone:false,multi:false,here:false,free:false});$("search").value="";renderBrowse()}},"Clear filters")));return}
   list.replaceChildren(gridOf(items));
+}
+
+/* ── Paid games ── */
+const payments=()=>!!backend?.features?.payments&&!S.payMissing;
+const canPlay=p=>!(p.priceCents>0)||p.owner===me.id||me.isAdmin||S.owned.has(p.id);
+function buyingId(){try{return sessionStorage.getItem("lk.buying")}catch{return null}}
+function setBuying(id){try{id?sessionStorage.setItem("lk.buying",id):sessionStorage.removeItem("lk.buying")}catch{}}
+async function buy(p,btn){
+  if(!me.id&&backend?.signIn){$("signin").showModal();return}
+  if(btn){btn.disabled=true;btn.textContent="Opening checkout…"}
+  const ok=await act(async()=>{const r=await backend.buy(p.id);setBuying(p.id);location.href=r.url});
+  if(!ok&&btn){btn.disabled=false;btn.textContent="Buy for "+money(p.priceCents)}
+}
+async function payoutAction(action,btn){
+  if(btn){btn.disabled=true}
+  const ok=await act(async()=>{const r=await backend.payouts(action);if(r.url)location.href=r.url});
+  if(btn) btn.disabled=false;
+  return ok;
 }
 
 /* ── Detail ── */
@@ -614,7 +659,8 @@ function renderDetail(id){
   $("dCart").firstChild.removeAttribute("href");
   const mine=p.owner&&p.owner===me.id, liked=iLike(p.id), acts=[], pkey=reportKey(p.id);
   const verb=p.kind==="game"?"Play here":"Open here";
-  if(p.source==="html") acts.push(h("button",{class:"btn primary",type:"button",onclick(e){playHtml(p,e.currentTarget)}},verb));
+  if(p.source==="html"&&!canPlay(p)) acts.push(h("button",{class:"btn pop",type:"button",onclick(e){buy(p,e.currentTarget)}},buyingId()===p.id?"Finishing your purchase…":"Buy for "+money(p.priceCents)));
+  else if(p.source==="html") acts.push(h("button",{class:"btn primary",type:"button",onclick(e){playHtml(p,e.currentTarget)}},verb));
   else{
     if(backend?.canEmbed) acts.push(h("button",{class:"btn primary",type:"button",onclick(){play(p)}},verb));
     acts.push(h("a",{class:"btn "+(backend?.canEmbed?"":"primary"),href:p.url,target:"_blank",rel:"noopener noreferrer",onclick(){openProject(p)}},"Open "+hostOf(p.url)));
@@ -629,6 +675,7 @@ function renderDetail(id){
     ["Posted",ago(p.createdAt)+(p.updatedAt>p.createdAt+6e4?` · updated ${ago(p.updatedAt)}`:"")],
     ["Opened",plural(playCount(p.id),"time")],
     p.source==="html"&&["Size",sizeText(p.htmlSize)],
+    p.priceCents>0&&["Price",money(p.priceCents)+(S.owned.has(p.id)?" · you own this":p.owner===me.id?` · you get ${100-PLATFORM_PERCENT}% minus Stripe's fee`:"")],
     p.inputs.length&&["Works with",p.inputs.map(i=>i==="touch"?"touchscreen":i).join(", ")],
     p.multiplayer&&["Players","Multiplayer"]].filter(Boolean);
   const status=p.hidden?h("div",{class:"status bad"},"Hidden by a moderator. Only its creator and moderators can see it.")
@@ -709,6 +756,7 @@ function runHtml(title,html,saveKey,by){
   $("player").hidden=false;document.body.style.overflow="hidden";
 }
 async function playHtml(p,btn){
+  if(!canPlay(p)){buy(p,btn);return}
   const txt=btn.textContent;btn.disabled=true;btn.textContent="Loading…";
   try{const html=await backend.loadHtml(p);openProject(p);runHtml(p.title,html,"lk.save."+p.id,nameOf(p.owner))}
   catch(e){say(e?.friendly||"This project's file couldn't be loaded. Check your connection and try again.")}
@@ -731,6 +779,7 @@ async function act(fn){
 }
 function writeError(e){
   if(e?.code==="invalid_argument"||e?.code==="42501") return "You can browse here, but your access doesn't include posting, liking or commenting. Ask the site's owner for Contributor access.";
+  if(e?.plain) return e.message;
   if(e?.code==="23505") return "You already reported this. A moderator will look at it.";
   if(e?.code==="quota_exceeded") return "The shelf has reached its storage limit, so this wasn't saved. Older entries need removing first.";
   if(e?.code==="revoked") return "Your access to this page changed. Reload to see what you can still do.";
@@ -740,7 +789,19 @@ function writeError(e){
 /* ── Post form ── */
 const form={palette:0,pattern:0,previewId:newId(),html:null};
 function currentHtml(){return $("fCode").value.trim()?$("fCode").value:form.html}
-function sourceChanged(){const html=document.querySelector('input[name=fSource]:checked').value==="html";$("srcHtml").hidden=!html;$("srcLink").hidden=html}
+function sourceChanged(){const html=document.querySelector('input[name=fSource]:checked').value==="html";$("srcHtml").hidden=!html;$("srcLink").hidden=html;priceChanged()}
+function priceChanged(){
+  const html=document.querySelector('input[name=fSource]:checked').value==="html";
+  $("fPriceField").hidden=!(payments()&&html);
+  const paid=document.querySelector('input[name=fPaid]:checked').value==="paid";
+  $("fPriceRow").hidden=!paid;
+  const note=$("fPriceNote");note.replaceChildren();
+  if(!paid){note.textContent="Anyone can play it.";return}
+  if(!S.payout?.ready){note.append("Before you can charge, set up payouts so you can be paid. ",h("a",{href:"#shelf"},"Set up payouts on your shelf"),".");return}
+  const c=parsePrice($("fPrice").value);
+  note.textContent=c?`Buyers pay ${money(c)}. You get ${money(Math.round(c*(100-PLATFORM_PERCENT)/100))} minus Stripe's processing fee; Playshelf keeps ${PLATFORM_PERCENT}%. People must buy it before they can play.`:"Enter a price from $1.00 to $1,000.00.";
+}
+function parsePrice(v){const m=String(v).trim().replace(/^\$/,"").match(/^(\d{1,4})(?:\.(\d{1,2}))?$/);if(!m)return 0;const c=+m[1]*100+ +(m[2]||"0").padEnd(2,"0");return c>=100&&c<=100000?c:0}
 function updateStatus(){
   const t=currentHtml(), old=ui.editing&&S.projects.find(p=>p.id===ui.editing);
   $("fStatus").textContent=t?`${sizeText(t.length)} ready`:(old?.source==="html"?`Keeping your current file (${sizeText(old.htmlSize)})`:"No file yet");
@@ -760,7 +821,9 @@ function formData(){
     kind:document.querySelector('input[name=fKind]:checked').value,
     tags:[...new Set($("fTags").value.split(",").map(t=>t.trim().toLowerCase().replace(/^#/,"").replace(/\s+/g," ")).filter(Boolean))].slice(0,5),
     inputs:[...$("fInputs").querySelectorAll("input[value]:checked")].map(i=>i.value).filter(i=>INPUTS.includes(i)),
-    multiplayer:$("fMulti").checked,palette:form.palette,pattern:form.pattern};
+    multiplayer:$("fMulti").checked,palette:form.palette,pattern:form.pattern,
+    paid:payments()&&document.querySelector('input[name=fSource]:checked').value==="html"&&document.querySelector('input[name=fPaid]:checked').value==="paid",
+    priceCents:parsePrice($("fPrice").value)};
 }
 function renderSwatches(){
   $("fPal").replaceChildren(...PALS.map((c,i)=>{const b=h("button",{class:"swatch",type:"button","aria-pressed":String(form.palette===i),"aria-label":"Colour "+(i+1),onclick(){form.palette=i;renderSwatches();renderPreview()}});b.innerHTML=coverSVG(i,form.pattern,"s");return b}));
@@ -773,6 +836,8 @@ function renderPreview(){
 }
 function fillForm(p){
   document.querySelector(`input[name=fSource][value=${p&&p.source==="link"?"link":"html"}]`).checked=true;
+  document.querySelector(`input[name=fPaid][value=${p?.priceCents>0?"paid":"free"}]`).checked=true;
+  $("fPrice").value=p?.priceCents>0?(p.priceCents/100).toFixed(2):"";
   form.html=null;$("fFile").value="";$("fCode").value="";sourceChanged();updateStatus();
   $("fUrl").value=p?.url||"";$("fName").value=p?.title||"";$("fTag").value=p?.tagline||"";$("fDesc").value=p?.description||"";$("fTags").value=(p?.tags||[]).join(", ");
   document.querySelector(`input[name=fKind][value=${p?.kind==="app"?"app":"game"}]`).checked=true;
@@ -804,6 +869,9 @@ async function submitPost(e){
     const sc=code&&scanHtml(code);
     if(sc?.level==="block") return err(sc.why);
   }
+  if(d.paid&&!d.priceCents) return err("Enter a price from $1.00 to $1,000.00, like 4.99.");
+  if(d.paid&&!S.payout?.ready&&!(old&&old.priceCents===d.priceCents)) return err("Set up payouts on your shelf before charging for a game.");
+  d.priceCents=d.paid?d.priceCents:0;delete d.paid;
   const file=code?{parts:chunks(code).length,htmlSize:code.length}:{};
   $("pSubmit").disabled=true;
   try{
@@ -834,6 +902,31 @@ function renderShelf(){
   $("sMine").replaceChildren(gridOf(ps.filter(p=>p.owner&&p.owner===me.id).sort((a,b)=>b.createdAt-a.createdAt),"You haven't posted anything yet."));
   $("sLiked").replaceChildren(gridOf(visible().filter(p=>iLike(p.id)),"Projects you like will collect here."));
   $("sRecent").replaceChildren(gridOf(recent().map(id=>visible().find(p=>p.id===id)).filter(Boolean),"Projects you open will show up here."));
+  const pay=payments()&&!!me.id;
+  $("sSellBox").hidden=!pay;$("sBoughtBox").hidden=!pay;
+  if(!pay) return;
+  $("sBought").replaceChildren(gridOf(S.projects.filter(p=>S.owned.has(p.id)),"Games you buy will show up here."));
+  const po=S.payout, sales=S.purchases.filter(x=>x.seller===me.id&&x.status==="paid");
+  const box=h("div",{class:"paybox"});
+  if(!po?.connected){
+    box.append(h("h3",{},"Get paid for your games"),
+      h("p",{class:"muted"},`Connect a Stripe account to sell games. When someone buys one, you get ${100-PLATFORM_PERCENT}% of the price minus Stripe's processing fee, paid out to your bank by Stripe. Playshelf keeps ${PLATFORM_PERCENT}%.`),
+      h("div",{class:"actions"},h("button",{class:"btn primary",type:"button",onclick(e){payoutAction("setup",e.currentTarget)}},"Set up payouts with Stripe")));
+  } else if(!po.ready){
+    box.append(h("h3",{},"Payout setup isn't finished"),
+      h("p",{class:"muted"},"Stripe still needs some details before you can sell. Finish the setup, then come back here."),
+      h("div",{class:"actions"},h("button",{class:"btn primary",type:"button",onclick(e){payoutAction("setup",e.currentTarget)}},"Finish setup on Stripe"),
+        h("button",{class:"btn flat",type:"button",onclick(e){payoutAction("status",e.currentTarget)}},"Check again")));
+  } else {
+    const earned=sales.reduce((a,x)=>a+x.sellerCents,0);
+    box.append(h("h3",{},"Payouts are set up"),
+      h("div",{class:"stats"},h("span",{class:"stat"},h("b",{},String(sales.length)),h("span",{class:"muted"},sales.length===1?"sale":"sales")),
+        h("span",{class:"stat"},h("b",{},money(earned)),h("span",{class:"muted"},"earned after fees"))),
+      h("div",{class:"actions"},h("a",{class:"btn",href:"#post"},"Add a paid game"),h("button",{class:"btn flat",type:"button",onclick(e){payoutAction("dashboard",e.currentTarget)}},"Open your Stripe dashboard")),
+      sales.length?h("div",{},sales.slice(0,20).map(x=>h("div",{class:"salerow"},h("span",{class:"muted mono"},ago(x.at)),h("span",{},x.title),h("span",{class:"num"},"+"+money(x.sellerCents))))):h("p",{class:"muted"},"Your sales will show up here."));
+  }
+  $("sSell").replaceChildren(box);
+  if(po?.connected&&!po.ready&&!renderShelf.checked){renderShelf.checked=true;backend.payouts("status").then(()=>{}).catch(()=>{})}
 }
 
 /* ── Moderation page ── */
@@ -869,7 +962,7 @@ function queueRow(g){
 }
 function renderMod(){
   const f=backend?.mod?.features||{}, q=queue();
-  const tabs=[["queue","Needs checking",q.length],["bans","Banned",S.bans.length,f.bans],["filters","Word and link filters",0,f.filters],["settings","Settings",0,f.settings],["log","Log",0,f.log]].filter(t=>t[3]!==false);
+  const tabs=[["queue","Needs checking",q.length],["bans","Banned",S.bans.length,f.bans],["filters","Word and link filters",0,f.filters],["settings","Settings",0,f.settings],["log","Log",0,f.log],["sales","Sales",0,payments()]].filter(t=>t[3]!==false);
   if(!tabs.some(t=>t[0]===modTab)) modTab="queue";
   $("modTabs").replaceChildren(...tabs.map(([k,l,n])=>h("button",{class:"chip"+(modTab===k?" on":""),type:"button","aria-pressed":String(modTab===k),onclick(){modTab=k;setDraft=null;refresh()}},l,n?h("span",{class:"count"},String(n)):null)));
   const body=[];
@@ -924,6 +1017,21 @@ function renderMod(){
       num("reviewNewHours","Hold posts from new accounts (hours)","Projects from accounts younger than this wait for a moderator. 0 turns this off.",0,720),
       num("commentsPer5","Most comments one person can post in 5 minutes","Stops people flooding the comments.",1,100),
       err,h("div",{class:"actions"},h("button",{class:"btn primary",type:"submit"},"Save settings"))));
+  }
+  if(modTab==="sales"){
+    const paid=S.purchases.filter(x=>x.status==="paid"), refunded=S.purchases.filter(x=>x.status==="refunded");
+    const sum=k=>paid.reduce((a,x)=>a+x[k],0);
+    body.push(h("div",{class:"modsec"},
+      h("div",{class:"stats"},
+        h("span",{class:"stat"},h("b",{},money(sum("platformCents"))),h("span",{class:"muted"},`your ${PLATFORM_PERCENT}%`)),
+        h("span",{class:"stat"},h("b",{},money(sum("amountCents"))),h("span",{class:"muted"},"total sales")),
+        h("span",{class:"stat"},h("b",{},String(paid.length)),h("span",{class:"muted"},"games sold")),
+        h("span",{class:"stat"},h("b",{},String(refunded.length)),h("span",{class:"muted"},"refunded"))),
+      h("p",{class:"muted"},"Stripe holds your share in your Stripe account and pays it to your bank. Refunds are made from your Stripe dashboard; the buyer loses access automatically."),
+      S.purchases.length?h("div",{},S.purchases.slice(0,100).map(x=>h("div",{class:"salerow"},
+        h("span",{class:"muted mono"},ago(x.at)),
+        h("span",{},x.title," ",h("span",{class:"muted"},`· bought by ${nameOf(x.buyer)} from ${nameOf(x.seller)}`),x.status==="refunded"?h("span",{class:"badge",style:"margin-left:6px"},"REFUNDED"):null),
+        h("span",{class:"num"},money(x.amountCents)," → you ",money(x.platformCents))))):h("p",{class:"muted"},"No sales yet.")));
   }
   if(modTab==="log"){
     const tgt=x=>{const p=S.projects.find(p=>p.id===x);if(p)return h("a",{href:"#p-"+p.id},p.title);
@@ -1005,6 +1113,7 @@ function route(){
   if(hash==="post"){
     show("vPost");
     if(changed) fillForm(ui.editing?S.projects.find(p=>p.id===ui.editing&&p.owner===me.id):null);
+    else priceChanged();
   }
   else{
     if(changed&&hash!=="post") ui.editing=null;
@@ -1095,6 +1204,14 @@ async function supabaseBackend(){
   const timed=(u,o={})=>fetch(u,o.signal?o:{...o,signal:AbortSignal.timeout(15000)});
   const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{global:{fetch:timed}});
   const must=({error,data})=>{if(error)throw error;return data};
+  // Calls one of the site's server functions and turns its error into a readable message.
+  async function fn(name,body){
+    const {data,error}=await sb.functions.invoke(name,{body});
+    if(error){let m="";try{m=(await error.context.json()).error}catch{}
+      const e=new Error(m||(error.name==="FunctionsFetchError"?"Payments aren't set up on this site yet.":"Something went wrong with the payment service. Try again in a moment."));e.plain=true;throw e}
+    if(data?.error){const e=new Error(data.error);e.plain=true;throw e}
+    return data;
+  }
   async function session(){
     const {data:{session:se}}=await sb.auth.getSession();
     me={id:se?.user?.id||null,isAdmin:false,banned:null};
@@ -1108,7 +1225,7 @@ async function supabaseBackend(){
   }
   async function load(){
     const [pr,li,co,pl,na]=await Promise.all([sb.from("projects").select("*").limit(2000),sb.from("likes").select("project_id,user_id").limit(20000),sb.from("comments").select("*").limit(5000),sb.from("plays").select("*").limit(2000),sb.from("profiles").select("*").limit(5000)]);
-    S.projects=must(pr).map(r=>clean({...r,htmlSize:r.html_size,parts:r.source==="html"?1:0,heldReason:r.held_reason,createdAt:Date.parse(r.created_at),updatedAt:Date.parse(r.updated_at)},r.owner)).filter(Boolean);
+    S.projects=must(pr).map(r=>clean({...r,htmlSize:r.html_size,priceCents:r.price_cents,parts:r.source==="html"?1:0,heldReason:r.held_reason,createdAt:Date.parse(r.created_at),updatedAt:Date.parse(r.updated_at)},r.owner)).filter(Boolean);
     const likes={};must(li).forEach(r=>{(likes[r.project_id]=likes[r.project_id]||[]).push(r.user_id)});S.likes=likes;
     S.comments=must(co).map(r=>({id:r.id,pid:r.project_id,author:r.author,text:r.body,hidden:!!r.hidden,createdAt:Date.parse(r.created_at)}));
     const plays={};must(pl).forEach(r=>{plays[r.project_id]=r.count});S.plays=plays;
@@ -1132,18 +1249,34 @@ async function supabaseBackend(){
     me.banned=mine?mine.reason:null;
     S.bans=me.isAdmin?bans:[];
     S.log=(lg.data||[]).map(l=>({at:Date.parse(l.at),who:l.moderator,action:l.action,target:l.target,detail:l.detail}));
+    // Paid games. Without the payments SQL the site simply has no paid games.
+    const [pu,po]=await Promise.all([me.id?sb.from("purchases").select("*").order("created_at",{ascending:false}).limit(2000):{data:[]},
+      me.id?sb.from("payout_accounts").select("ready").eq("user_id",me.id).limit(1):{data:[]}]);
+    S.payMissing=!!(pu.error||po.error||pr.data?.[0]&&!("price_cents" in pr.data[0]));
+    S.purchases=(pu.data||[]).map(x=>({id:x.id,pid:x.project_id,title:x.project_title||"(removed game)",buyer:x.buyer,seller:x.seller,amountCents:x.amount_cents,
+      platformCents:x.platform_cents,sellerCents:x.seller_cents,status:x.status,at:Date.parse(x.created_at)}));
+    S.owned=new Set(S.purchases.filter(x=>x.buyer===me.id&&x.status==="paid"&&x.pid).map(x=>x.pid));
+    const a0=po.data?.[0];S.payout=me.id?{connected:!!a0,ready:!!a0?.ready}:null;
+    const b=buyingId();
+    if(b&&S.owned.has(b)){setBuying(null);buyTries=0;say("Purchase complete. Enjoy the game!");setTimeout(()=>say(""),5000)}
+    else if(b&&buyTries<20){buyTries++;if(buyTries===1)say("Finishing your purchase. This takes a few seconds…");setTimeout(soon,3000)}
+    else if(b){setBuying(null);say("Your payment is still being confirmed. Reload in a minute, or check your email receipt.")}
     S.loading=false;refresh();
   }
+  let buyTries=0;
   let t=null;const soon=()=>{clearTimeout(t);t=setTimeout(()=>load().catch(()=>{if(!S.offline&&!S.loading)say("The shelf couldn't refresh just now. It will try again shortly.")}),250)};
   await session();
   sb.auth.onAuthStateChange(()=>{setTimeout(()=>session().then(soon),0)});
   sb.channel("playshelf").on("postgres_changes",{event:"*",schema:"public"},soon).subscribe();
   setInterval(soon,6e4);
   await load();
-  const row=p=>({source:p.source,html_size:p.htmlSize||0,url:p.url,title:p.title,tagline:p.tagline,description:p.description,kind:p.kind,tags:p.tags,inputs:p.inputs,multiplayer:p.multiplayer,palette:p.palette,pattern:p.pattern});
+  const row=p=>({...(S.payMissing?{}:{price_cents:p.priceCents||0}),source:p.source,html_size:p.htmlSize||0,url:p.url,title:p.title,tagline:p.tagline,description:p.description,kind:p.kind,tags:p.tags,inputs:p.inputs,multiplayer:p.multiplayer,palette:p.palette,pattern:p.pattern});
   const done=async r=>{must(await r);soon()};
   return {
     canEmbed:true,anonPlays:true,
+    get features(){return {payments:true}},
+    async buy(pid){return fn("checkout",{projectId:pid})},
+    async payouts(action){const r=await fn("payouts",{action});if(action==="status")soon();return r},
     saveHtml:(id,html)=>done(sb.from("project_files").upsert({project_id:id,html})),
     async loadHtml(p){const d=must(await sb.from("project_files").select("html").eq("project_id",p.id).maybeSingle());if(!d)throw {friendly:"This project's file is missing. Its creator may need to upload it again."};return d.html},
     deleteHtml:p=>done(sb.from("project_files").delete().eq("project_id",p.id)),
@@ -1245,10 +1378,11 @@ $("sort").addEventListener("change",e=>{ui.sort=e.target.value;store.set("lk.sor
 $("phoneOnly").addEventListener("click",()=>{ui.phone=!ui.phone;renderBrowse()});
 $("multiOnly").addEventListener("click",()=>{ui.multi=!ui.multi;renderBrowse()});
 $("hereOnly").addEventListener("click",()=>{ui.here=!ui.here;renderBrowse()});
+$("freeOnly").addEventListener("click",()=>{ui.free=!ui.free;renderBrowse()});
 $("randomBtn").addEventListener("click",()=>{const a=visible();if(!a.length){location.hash="post";return}const cur=location.hash.slice(3);const pool=a.length>1?a.filter(p=>p.id!==cur):a;location.hash="p-"+pool[Math.floor(Math.random()*pool.length)].id});
 $("pForm").addEventListener("submit",submitPost);
-$("pForm").addEventListener("input",e=>{if(e.target.id==="fCode")updateStatus();renderPreview()});
-$("pForm").addEventListener("change",e=>{if(e.target.name==="fSource"){sourceChanged();$("pErr").hidden=true}if(e.target.id==="fFile")takeFile(e.target.files[0])});
+$("pForm").addEventListener("input",e=>{if(e.target.id==="fCode")updateStatus();if(e.target.id==="fPrice")priceChanged();renderPreview()});
+$("pForm").addEventListener("change",e=>{if(e.target.name==="fPaid")priceChanged();if(e.target.name==="fSource"){sourceChanged();$("pErr").hidden=true}if(e.target.id==="fFile")takeFile(e.target.files[0])});
 ["dragover","dragenter"].forEach(n=>$("fDrop").addEventListener(n,e=>{e.preventDefault();$("fDrop").classList.add("over")}));
 ["dragleave","drop"].forEach(n=>$("fDrop").addEventListener(n,()=>$("fDrop").classList.remove("over")));
 $("fDrop").addEventListener("drop",e=>{e.preventDefault();takeFile(e.dataTransfer.files[0])});
