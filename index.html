@@ -1492,7 +1492,10 @@ $("nameForm").addEventListener("submit",async e=>{
 function signinStep(n){$("sStep1").hidden=n!==1;$("sStep2").hidden=n!==2;$("sErr").hidden=true;$("sCodeErr").hidden=true;if(n===2){$("sCode").value="";$("sCode").focus()}}
 function authMessage(x){
   const m=String(x?.message||x||"");
-  if(/rate limit|too many|security purposes/i.test(m)) return "Too many sign-in emails were sent recently. Wait a few minutes and try again, or use the code from an email you already got.";
+  const wait=m.match(/after (\d+) seconds?/i);
+  if(wait) return `You just asked for an email. Wait ${wait[1]} seconds, then try again, or use the code from the email you already got.`;
+  if(/rate limit|too many|security purposes/i.test(m)) return "Playshelf has sent its limit of sign-in emails for now, so try again in about an hour. If you already got an email, use the code from it.";
+  if(/not authori[sz]ed/i.test(m)) return "Playshelf can't send sign-in emails to that address yet. The site owner needs to finish setting up email.";
   if(/expired|invalid/i.test(m)) return "That code didn't work. It may have expired or already been used. Go back and ask for a new email.";
   if(/signups? not allowed/i.test(m)) return "New accounts are turned off on this site right now.";
   return m||"Something went wrong. Try again.";
