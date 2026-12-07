@@ -352,11 +352,20 @@ input[type=number]{width:100px;padding:8px 10px;background:var(--surface);border
 
 <dialog id="signin"><form id="sForm">
   <h2>Sign in to Playshelf</h2>
-  <p class="muted" style="margin-bottom:14px">We email you a one-time link, so there is no password to remember.</p>
-  <div class="field"><label for="sName">Display name</label><input id="sName" type="text" maxlength="30"></div>
-  <div class="field"><label for="sEmail">Email</label><input id="sEmail" type="email"></div>
-  <p class="err" id="sErr" hidden></p>
-  <div class="actions"><button class="btn primary" type="submit">Email me a link</button><button class="btn flat" type="button" id="sClose">Close</button></div>
+  <div id="sStep1">
+    <p class="muted" style="margin-bottom:14px">We email you a sign-in link and code, so there's no password to remember.</p>
+    <div class="field"><label for="sEmail">Email</label><input id="sEmail" type="email" autocomplete="email"></div>
+    <div class="field"><label for="sName">Display name <span class="muted">(new accounts only)</span></label><input id="sName" type="text" maxlength="30" autocomplete="nickname"><small>Already have an account? Leave this blank.</small></div>
+    <p class="err" id="sErr" hidden></p>
+    <div class="actions"><button class="btn primary" type="submit" id="sSend">Email me a link</button><button class="btn flat" type="button" id="sClose">Close</button></div>
+  </div>
+  <div id="sStep2" hidden>
+    <p style="margin-bottom:14px">We sent an email to <strong id="sSentTo"></strong>. Click the link in it, or type the code from the email here.</p>
+    <div class="field"><label for="sCode">Code from the email</label><input id="sCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></div>
+    <p class="err" id="sCodeErr" hidden></p>
+    <div class="actions"><button class="btn primary" type="button" id="sVerify">Sign in</button><button class="btn flat" type="button" id="sBack">Use a different email</button></div>
+    <small class="muted" style="display:block;margin-top:12px">No email after a few minutes? Check your spam folder, then go back and ask for another one.</small>
+  </div>
 </form></dialog>
 
 <dialog id="codeView">
@@ -448,14 +457,14 @@ function scanHtml(html){
   return null;
 }
 const nameKey=n=>String(n).toLowerCase().replace(/\s+/g,"");
-function nameProblem(n,myId){
+function nameProblem(n,myId,checkTaken=true){
   n=String(n).trim().replace(/\s+/g," ");
   if(!n) return "Enter a name.";
   if(n.length>30) return "Use 30 characters or fewer.";
   const bw=blockedWord(n); if(bw) return wordError(bw);
   if(/(^|[^a-z0-9_])(admin|admins|administrator|moderator|moderators|mod|mods|staff|official|support|system|owner)(?![a-z0-9_])/.test(norm(n))||/(playshelf|^admin|^moderator)/.test(norm(n).replace(/ /g,"")))
     return "That name is reserved. Pick a different one.";
-  if(Object.entries(S.names).some(([id,x])=>id!==myId&&nameKey(x)===nameKey(n))) return "Someone already uses that name. Pick a different one.";
+  if(checkTaken&&Object.entries(S.names).some(([id,x])=>id!==myId&&nameKey(x)===nameKey(n))) return "Someone already uses that name. Pick a different one.";
   return null;
 }
 const wordError=w=>`That includes a word that isn't allowed here ("${w}"). Change it and try again.`;
@@ -1276,8 +1285,14 @@ async function supabaseBackend(){
     me={id:se?.user?.id||null,isAdmin:false,banned:null};
     if(me.id){
       const pending=store.get("lk.pendingName",null);
-      if(pending){const {error}=await sb.from("profiles").upsert({id:me.id,name:pending});store.set("lk.pendingName",null)
-        if(error) say(`Your name "${pending}" couldn't be saved: ${error.message} Pick another on your shelf.`)}
+      // A display name is only set for brand-new accounts. Returning people keep the name they have.
+      const {data:prof}=await sb.from("profiles").select("name").eq("id",me.id).maybeSingle();
+      if(!prof){
+        if(pending){const {error}=await sb.from("profiles").insert({id:me.id,name:pending});
+          if(error) say(`The name "${pending}" couldn't be used: ${error.message} Choose another on My shelf.`)}
+        else say("Welcome! Choose a display name on My shelf so people know who made your games.");
+      }
+      store.set("lk.pendingName",null);
       const {data}=await sb.from("admins").select("user_id").eq("user_id",me.id).maybeSingle();
       me.isAdmin=!!data;
     }
@@ -1347,7 +1362,8 @@ async function supabaseBackend(){
     saveHtml:(id,html)=>done(sb.from("project_files").upsert({project_id:id,html})),
     async loadHtml(p){const d=must(await sb.from("project_files").select("html").eq("project_id",p.id).maybeSingle());if(!d)throw {friendly:"This project's file is missing. Its creator may need to upload it again."};return d.html},
     deleteHtml:p=>done(sb.from("project_files").delete().eq("project_id",p.id)),
-    async signIn(email,name){store.set("lk.pendingName",name);must(await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.href.split("#")[0]}}))},
+    async signIn(email,name){store.set("lk.pendingName",name||null);must(await sb.auth.signInWithOtp({email,options:{emailRedirectTo:location.href.split("#")[0]}}))},
+    async verifyCode(email,token){must(await sb.auth.verifyOtp({email,token,type:"email"}))},
     signOut:()=>sb.auth.signOut(),
     addProject:p=>done(sb.from("projects").insert({...row(p),id:p.id,owner:me.id})),
     updateProject:(id,p)=>done(sb.from("projects").update(row(p)).eq("id",id)),
@@ -1473,12 +1489,34 @@ $("nameForm").addEventListener("submit",async e=>{
   const np=me.isAdmin?null:nameProblem(n,me.id);if(np){er.textContent=np;er.hidden=false;return}
   if(await act(()=>backend.setName(n))){say("Name saved.");setTimeout(()=>say(""),3000)}
 });
+function signinStep(n){$("sStep1").hidden=n!==1;$("sStep2").hidden=n!==2;$("sErr").hidden=true;$("sCodeErr").hidden=true;if(n===2){$("sCode").value="";$("sCode").focus()}}
+function authMessage(x){
+  const m=String(x?.message||x||"");
+  if(/rate limit|too many|security purposes/i.test(m)) return "Too many sign-in emails were sent recently. Wait a few minutes and try again, or use the code from an email you already got.";
+  if(/expired|invalid/i.test(m)) return "That code didn't work. It may have expired or already been used. Go back and ask for a new email.";
+  if(/signups? not allowed/i.test(m)) return "New accounts are turned off on this site right now.";
+  return m||"Something went wrong. Try again.";
+}
 $("sForm").addEventListener("submit",async e=>{
-  e.preventDefault();const em=$("sEmail").value.trim(),n=$("sName").value.trim(),er=$("sErr");
-  if(!n||!/.+@.+\..+/.test(em)){er.textContent="Enter a display name and your email address.";er.hidden=false;return}
-  const np=nameProblem(n,null);if(np){er.textContent=np;er.hidden=false;return}
-  try{await backend.signIn(em,n.slice(0,30));$("signin").close();say(`Check ${em} for your sign-in link.`)}catch(x){er.textContent=x.message||"The link couldn't be sent. Try again.";er.hidden=false}
+  e.preventDefault();const em=$("sEmail").value.trim(),n=$("sName").value.trim().replace(/\s+/g," "),er=$("sErr");
+  if(!/.+@.+\..+/.test(em)){er.textContent="Enter your email address.";er.hidden=false;return}
+  // Only reserved or blocked words are checked here. Whether a name is free is checked once we know who you are.
+  if(n){const np=nameProblem(n,null,false);if(np){er.textContent=np;er.hidden=false;return}}
+  const btn=$("sSend");btn.disabled=true;btn.textContent="Sending…";
+  try{await backend.signIn(em,n.slice(0,30));$("sSentTo").textContent=em;signinStep(2)}
+  catch(x){er.textContent=authMessage(x);er.hidden=false}
+  finally{btn.disabled=false;btn.textContent="Email me a link"}
 });
+$("sBack").addEventListener("click",()=>signinStep(1));
+$("sVerify").addEventListener("click",async()=>{
+  const code=$("sCode").value.replace(/\s/g,""),er=$("sCodeErr");
+  if(!/^\d{6,10}$/.test(code)){er.textContent="Type the code from the email. It's a row of numbers.";er.hidden=false;return}
+  const btn=$("sVerify");btn.disabled=true;btn.textContent="Checking…";
+  try{await backend.verifyCode($("sEmail").value.trim(),code);$("signin").close();signinStep(1);say("You're signed in.");setTimeout(()=>say(""),3000)}
+  catch(x){er.textContent=authMessage(x);er.hidden=false}
+  finally{btn.disabled=false;btn.textContent="Sign in"}
+});
+$("sCode").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("sVerify").click()}});
 addEventListener("hashchange",route);
 addEventListener("keydown",e=>{
   if(e.target.matches("input,textarea,select")) {if(e.key==="Escape")e.target.blur();return}
@@ -1490,6 +1528,15 @@ renderBrowse();route();
 (async function start(){
   try{
     if(SUPABASE_URL&&SUPABASE_ANON_KEY){
+      // If a sign-in link failed, Supabase sends the reason back in the address. Show it instead of failing silently.
+      let linkError=null;
+      try{const q=new URLSearchParams(location.hash.slice(1)+"&"+location.search.slice(1));
+        const code=q.get("error_code")||q.get("error");
+        if(code){linkError=code==="otp_expired"
+          ?"That sign-in link has expired or was already used. Some email apps open links to check them, which uses them up. Press Sign in, ask for a new email, and type the code from it instead."
+          :"Sign-in didn't work: "+(q.get("error_description")||code).replace(/\+/g," ");
+          history.replaceState(null,"",location.pathname);}}catch{}
+      if(linkError) setTimeout(()=>say(linkError),0);
       // Another site could load Playshelf invisibly and trick people into clicking Buy or Withdraw.
       let framed=true;try{framed=window.top!==window.self}catch{}
       if(framed){S.loading=false;
